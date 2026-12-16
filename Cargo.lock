@@ -123,7 +123,7 @@ dependencies = [
 
 [[package]]
 name = "auroval-linux-client"
-version = "0.1.0-alpha.10"
+version = "0.1.0-alpha.11"
 dependencies = [
  "ab_glyph",
  "anyhow",
@@ -140,7 +140,7 @@ dependencies = [
 
 [[package]]
 name = "auroval-mac-host"
-version = "0.1.0-alpha.10"
+version = "0.1.0-alpha.11"
 dependencies = [
  "anyhow",
  "auroval-proto",
@@ -167,7 +167,7 @@ dependencies = [
 
 [[package]]
 name = "auroval-proto"
-version = "0.1.0-alpha.10"
+version = "0.1.0-alpha.11"
 dependencies = [
  "libc",
  "png",
