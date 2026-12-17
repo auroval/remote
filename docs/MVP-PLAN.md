@@ -59,7 +59,7 @@ Two cases, in order of importance for a laptop:
 
 ### M0 — Spikes ✅ GO
 
-Done with [`spikes/m0`](../spikes/m0/) on the target Mac; details in [issue #3](https://github.com/auroval/remote/issues/3). Both cases are a **go**.
+Done on the target Mac with a throwaway spike, since retired; the runs and their output are on [issue #3](https://github.com/auroval/remote/issues/3). Both cases are a **go**.
 
 | Question | Result |
 |---|---|
