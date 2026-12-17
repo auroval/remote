@@ -130,6 +130,11 @@ fn pixels(p: &Picture) -> Pixels<'_> {
             y: (&p.planes[0], p.strides[0]),
             uv: (&p.planes[1], p.strides[1]),
         },
+        Layout::I444 => Pixels::I444 {
+            y: (&p.planes[0], p.strides[0]),
+            u: (&p.planes[1], p.strides[1]),
+            v: (&p.planes[2], p.strides[2]),
+        },
         Layout::Bgra => Pixels::Bgra((&p.planes[0], p.strides[0])),
     }
 }

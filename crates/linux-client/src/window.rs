@@ -146,6 +146,21 @@ pub fn run(
         .set_logical_size(w, h, SDL_RendererLogicalPresentation::LETTERBOX)
         .map_err(|e| anyhow!("logical size: {e}"))?;
     let creator = canvas.texture_creator();
+    // Tell the decoder whether it may skip the BGRA conversion. Done before
+    // the first picture can arrive, so 4:4:4 never converts needlessly.
+    let planar_444 = renderer_takes_planar_444(&creator);
+    crate::decoder::set_planar_444(planar_444);
+    // Worth a line of its own: it is the difference between 4:4:4 costing
+    // the CPU nothing and costing it more than the decode did, and a client
+    // that falls back quietly is a client nobody can tell is slow.
+    say!(
+        "4:4:4 pictures {}",
+        if planar_444 {
+            "go to the GPU as three planes"
+        } else {
+            "are converted to BGRA here (this SDL has no 4:4:4 texture)"
+        }
+    );
     // The decoder's layout; the texture follows when it changes.
     let mut layout = Layout::I420;
     let mut texture = creator
@@ -494,6 +509,29 @@ pub fn run(
                 Layout::Bgra => texture
                     .update(None, &picture.planes[0], picture.strides[0])
                     .context("uploading picture")?,
+                // Same SDL call as I420, but not through the sdl3 crate:
+                // its `update_yuv` checks the plane lengths itself and the
+                // check is hardcoded to 4:2:0 geometry, so it rejects
+                // full-size chroma ("The u plane is wrong length") before
+                // SDL ever sees it. SDL itself reads the plane sizes from
+                // the texture's own format and is happy.
+                Layout::I444 => {
+                    let ok = unsafe {
+                        sdl3::sys::render::SDL_UpdateYUVTexture(
+                            texture.raw(),
+                            std::ptr::null(),
+                            picture.planes[0].as_ptr(),
+                            picture.strides[0] as i32,
+                            picture.planes[1].as_ptr(),
+                            picture.strides[1] as i32,
+                            picture.planes[2].as_ptr(),
+                            picture.strides[2] as i32,
+                        )
+                    };
+                    if !ok {
+                        return Err(anyhow!("uploading picture: {}", sdl3::get_error()));
+                    }
+                }
                 // The sdl3 crate has no wrapper for this one.
                 Layout::Nv12 => {
                     let ok = unsafe {
@@ -778,13 +816,37 @@ fn draw_overlay<'a>(
     Ok(())
 }
 
+/// `SDL_PIXELFORMAT_I444`: three full-size planes, Y then U then V.
+///
+/// sdl3-sys doesn't name it, because it generates its bindings from released
+/// SDL and this format is only on their main branch (added June 2026 as
+/// `P408`, renamed that September, documented "since SDL 3.6.0"). The value
+/// is its FourCC, 'I','4','4','4' little-endian, and a pixel format in SDL
+/// is just that number — so naming it here costs nothing and is forward
+/// compatible: when sdl3-sys does carry the constant, it will be this one.
+const I444: i64 = 0x3434_3449;
+
 /// The SDL texture format for a picture layout.
 fn texture_format(layout: Layout) -> PixelFormat {
     match layout {
         Layout::I420 => PixelFormat::IYUV,
         Layout::Nv12 => PixelFormat::NV12,
+        Layout::I444 => PixelFormat::from(I444),
         Layout::Bgra => PixelFormat::ARGB8888,
     }
+}
+
+/// Whether this renderer can hold a planar 4:4:4 texture, asked by making a
+/// small one and seeing whether SDL agrees.
+///
+/// On an SDL without the format this fails — "Unsupported YUV format" — and
+/// creates nothing, which is exactly the answer we want and the reason this
+/// is a probe rather than a version check. The texture is dropped at once;
+/// 2x2 is enough, since what fails is the format, not the size.
+fn renderer_takes_planar_444(creator: &TextureCreator<WindowContext>) -> bool {
+    creator
+        .create_texture_streaming(PixelFormat::from(I444), 2, 2)
+        .is_ok()
 }
 
 /// Our clipboard changed: send the text to the Mac if it's a new copy. The

@@ -22,6 +22,12 @@ pub enum Pixels<'a> {
         u: (&'a [u8], usize),
         v: (&'a [u8], usize),
     },
+    /// Y, U, V, every plane at full size: a chroma sample per pixel.
+    I444 {
+        y: (&'a [u8], usize),
+        u: (&'a [u8], usize),
+        v: (&'a [u8], usize),
+    },
     /// 4 bytes per pixel: B, G, R, A.
     Bgra((&'a [u8], usize)),
 }
@@ -56,6 +62,12 @@ pub fn to_rgb(pixels: &Pixels, width: usize, height: usize) -> Vec<u8> {
                     y.0[row * y.1 + col],
                     u.0[(row / 2) * u.1 + col / 2],
                     v.0[(row / 2) * v.1 + col / 2],
+                ),
+                // The same as I420 without the halving: chroma is per pixel.
+                Pixels::I444 { y, u, v } => yuv_to_rgb(
+                    y.0[row * y.1 + col],
+                    u.0[row * u.1 + col],
+                    v.0[row * v.1 + col],
                 ),
                 Pixels::Bgra((data, stride)) => {
                     let p = row * stride + col * 4;
@@ -120,6 +132,59 @@ mod tests {
         assert_eq!(nv12.len(), 12);
         let bgra = [1u8, 2, 3, 255, 4, 5, 6, 255];
         assert_eq!(to_rgb(&Pixels::Bgra((&bgra, 8)), 2, 1), [3, 2, 1, 6, 5, 4]);
+    }
+
+    /// 4:4:4 means a chroma sample per pixel, and the only way to get that
+    /// wrong is to keep I420's halving. So: a picture whose four pixels
+    /// have four different chroma pairs must come out as four different
+    /// colours, where 4:2:0 could only ever show one.
+    #[test]
+    fn i444_reads_chroma_per_pixel() {
+        // 2×2, stride wider than the row in every plane.
+        let y = [120u8, 120, 0, 0, 120, 120, 0, 0];
+        let u = [10u8, 200, 0, 60, 140, 0];
+        let v = [20u8, 30, 0, 40, 50, 0];
+        let rgb = to_rgb(
+            &Pixels::I444 {
+                y: (&y, 4),
+                u: (&u, 3),
+                v: (&v, 3),
+            },
+            2,
+            2,
+        );
+        assert_eq!(rgb.len(), 12);
+        let px: Vec<&[u8]> = rgb.chunks(3).collect();
+        assert_eq!(px.len(), 4);
+        for (i, a) in px.iter().enumerate() {
+            for b in px.iter().skip(i + 1) {
+                assert_ne!(a, b, "two pixels share a colour; chroma was halved");
+            }
+        }
+
+        // With one chroma value everywhere, both layouts must agree: the
+        // difference is where chroma is read, not how it is converted.
+        let flat_u = [90u8, 90, 0, 90, 90, 0];
+        let flat_v = [160u8, 160, 0, 160, 160, 0];
+        let i444 = to_rgb(
+            &Pixels::I444 {
+                y: (&y, 4),
+                u: (&flat_u, 3),
+                v: (&flat_v, 3),
+            },
+            2,
+            2,
+        );
+        let i420 = to_rgb(
+            &Pixels::I420 {
+                y: (&y, 4),
+                u: (&[90u8, 0], 2),
+                v: (&[160u8, 0], 2),
+            },
+            2,
+            2,
+        );
+        assert_eq!(i444, i420);
     }
 
     #[test]
