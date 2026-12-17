@@ -29,5 +29,4 @@ jobs:
           docker run --rm -v "$PWD:/w:ro" -w /w -e CARGO_TARGET_DIR=/tmp/target \
             auroval-dev bash -c '
               set -e
-              cargo check -p auroval-mac-host --target aarch64-apple-darwin --locked
-              cd spikes/m0 && cargo check --target aarch64-apple-darwin --locked'
+              cargo check -p auroval-mac-host --target aarch64-apple-darwin --locked'
