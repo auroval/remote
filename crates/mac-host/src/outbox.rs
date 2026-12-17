@@ -262,6 +262,12 @@ fn wait_for_room(rx: &Receiver<Vec<PathBuf>>, shared: &Shared) -> Result<(), Cut
     }
 }
 
+/// macOS's `EDEADLK`, which a read gets for a dataless file the thread may
+/// not materialise. Spelled out rather than taken from `libc`: the number
+/// is the Mac kernel's (Linux gives 11 another meaning), and this module
+/// also builds on Linux for its tests.
+const MACOS_EDEADLK: i32 = 11;
+
 /// What the user reads when a file can't be read: macOS's privacy rules
 /// by name (spike S, d: a denied folder-access prompt), never a bare
 /// "Operation not permitted".
@@ -272,6 +278,14 @@ fn named(e: &io::Error, paths: &[PathBuf]) -> String {
         format!(
             "macOS doesn't let Auroval read {names}. Allow it under System Settings → \
              Privacy & Security → Files & Folders, then copy again"
+        )
+    } else if e.raw_os_error() == Some(MACOS_EDEADLK) {
+        // The agent asks launchd for MaterializeDatalessFiles, so this is
+        // what is left: a provider that can't fetch it (signed out, offline,
+        // or a copy started before the key reached the job).
+        format!(
+            "the Mac hasn't downloaded {names} yet: iCloud Drive, or another cloud folder, \
+             is keeping it online-only. Open it on the Mac, then copy again"
         )
     } else {
         format!("can't read {names}: {e}")
@@ -403,6 +417,19 @@ mod tests {
             said.contains("report.pdf") && said.contains("Files & Folders"),
             "{said}"
         );
+    }
+
+    #[test]
+    fn an_online_only_file_says_so_instead_of_the_errno() {
+        // EDEADLK, as macOS gives it for a dataless file this thread may
+        // not materialise.
+        let e = io::Error::from_raw_os_error(MACOS_EDEADLK);
+        let said = named(&e, &[PathBuf::from("/Users/x/Documents/archive.tgz")]);
+        assert!(
+            said.contains("archive.tgz") && said.contains("iCloud Drive"),
+            "{said}"
+        );
+        assert!(!said.contains("os error"), "{said}");
     }
 
     #[test]
