@@ -28,7 +28,6 @@ jobs:
     outputs:
       linux: ${{ steps.filter.outputs.linux }}
       macos: ${{ steps.filter.outputs.macos }}
-      spike: ${{ steps.filter.outputs.spike }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -43,7 +42,6 @@ jobs:
           declare -A patterns=(
             [linux]="^(crates/|assets/|\.devcontainer/|scripts/e2e-fake-host\.sh$|$shared)"
             [macos]="^(crates/|assets/|packaging/macos/|scripts/mac\.zsh$|$shared)"
-            [spike]="^(spikes/m0/|rust-toolchain\.toml$|\.github/workflows/ci\.yml$)"
           )
           # Everything runs unless the diff is known: a failure here must
           # not turn into skipped (= passed) checks.
@@ -150,25 +148,3 @@ jobs:
           if pkgutil --pkg-info nl.stormlantern.auroval.pkg >/dev/null 2>&1; then
             echo "package receipt still there"; exit 1
           fi
-
-  spike-m0:
-    name: spike-m0 (macOS)
-    needs: changes
-    if: needs.changes.outputs.spike == 'true'
-    runs-on: macos-latest
-    timeout-minutes: 30
-    defaults:
-      run:
-        working-directory: spikes/m0
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Install pinned Rust (rust-toolchain.toml)
-        run: rustup toolchain install
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          workspaces: spikes/m0
-      - run: cargo fmt --check
-      - run: cargo clippy --all-targets --locked
-      - run: cargo build --locked
-      - name: zsh syntax of mac/m0.zsh
-        run: zsh -n mac/m0.zsh

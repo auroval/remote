@@ -3,7 +3,6 @@
 # retyped. Works for both: a PR is an issue to the GitHub API.
 #
 #   scripts/report.nu 19 logs              last lines of the daemon and agent logs
-#   scripts/report.nu 3 m0                 the newest M0 spike run
 #   some-command | scripts/report.nu 19    whatever is piped in
 #   scripts/report.nu 19 logs --dry-run    show the comment, don't post it
 #
@@ -16,7 +15,7 @@ const LOGS = "/Library/Logs/Auroval"
 
 def main [
   number: int             # issue or PR number
-  what?: string           # logs, m0, or nothing to read from stdin
+  what?: string           # logs, or nothing to read from stdin
   --title (-t): string    # first line of the comment (default: what)
   --lines (-n): int = 40  # lines per log file
   --dry-run               # print the comment instead of posting it
@@ -26,16 +25,15 @@ def main [
 
   let text = match $what {
     "logs" => { logs $lines }
-    "m0" => { capture ($root | path join spikes/m0/mac/m0.zsh) latest }
     null => {
       # Read stdin only here, and only when piped: on a terminal it would wait.
       let piped = if (is-terminal --stdin) { "" } else { ^cat }
       if ($piped | str trim | is-empty) {
-        error make {msg: "nothing to post: pipe something in, or say logs or m0"}
+        error make {msg: "nothing to post: pipe something in, or say logs"}
       }
       $piped
     }
-    _ => { error make {msg: $"don't know ($what): use logs, m0, or pipe something in"} }
+    _ => { error make {msg: $"don't know ($what): use logs, or pipe something in"} }
   }
 
   let text = scrub $text
@@ -67,12 +65,6 @@ def logs [lines: int] {
     | where {|file| $file | path exists }
     | each {|file| $"--- ($file)\n(^tail -n $lines $file)" }
   if ($parts | is-empty) { $"no logs in ($LOGS)" } else { $parts | str join "\n\n" }
-}
-
-# Runs a command and keeps stdout and stderr, even when it fails.
-def capture [cmd: string, ...args: string] {
-  let r = ^$cmd ...$args | complete
-  $"($r.stdout)($r.stderr)"
 }
 
 # Masks addresses, names and ids in text that's about to be published.
