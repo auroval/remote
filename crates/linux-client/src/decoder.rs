@@ -1,10 +1,13 @@
 //! Video decoding with ffmpeg: on the GPU when there is one (CUDA, then
 //! VA-API), in software otherwise. 4:2:0 pictures come out as they are,
 //! planar (I420) or with interleaved chroma (NV12, what the GPU hands back);
-//! 4:4:4 ones are turned into BGRA here, since SDL has no 4:4:4 texture.
+//! 4:4:4 ones go out as three planes where the renderer takes them, and are
+//! turned into BGRA here where it doesn't — which is every released SDL so
+//! far, since `SDL_PIXELFORMAT_I444` is only on their main branch.
 
 use std::ptr;
 use std::sync::OnceLock;
+use std::sync::atomic::{AtomicI8, Ordering};
 
 use anyhow::{Context, bail};
 use auroval_proto::{Codec, VideoFrame};
@@ -21,6 +24,9 @@ pub enum Layout {
     I420,
     /// Y, then U and V interleaved; the third plane is empty.
     Nv12,
+    /// Y, U, V, every plane at full size. Only where the renderer takes it;
+    /// see [`planar_444`].
+    I444,
     /// One plane, 4 bytes per pixel: B, G, R, A.
     Bgra,
 }
@@ -168,6 +174,45 @@ static PREFERRED: OnceLock<Codec> = OnceLock::new();
 /// Asks for `codec` first (with H.264 behind it, for a host that can't).
 pub fn prefer(codec: Codec) {
     let _ = PREFERRED.set(codec);
+}
+
+/// Whether 4:4:4 pictures may go to the renderer as three planes: -1 until
+/// the window has looked, then 0 or 1. Not a `OnceLock`, so that the tests
+/// can exercise both paths in one process.
+static PLANAR_444: AtomicI8 = AtomicI8::new(-1);
+
+/// What the window found: whether its renderer made a planar 4:4:4 texture.
+///
+/// SDL grew `SDL_PIXELFORMAT_I444` in June 2026 and has not released it yet
+/// (it is documented "since SDL 3.6.0"), so this is false on every SDL that
+/// ships today and true once one arrives that has it. The window decides by
+/// asking for the texture rather than by reading a version, because that is
+/// the question we actually care about and `SDL_CreateTexture` answers it
+/// honestly: on an SDL without the format it fails with "Unsupported YUV
+/// format" and makes nothing.
+///
+/// Called before the first frame can arrive. If it somehow isn't, the unset
+/// default converts, which is what every release before this one did.
+pub fn set_planar_444(ok: bool) {
+    PLANAR_444.store(i8::from(ok), Ordering::Relaxed);
+}
+
+/// Whether to hand 4:4:4 over as planes instead of converting it to BGRA.
+///
+/// The conversion is the most expensive thing this client does to a picture:
+/// at 1440p it costs more CPU than decoding the frame did, and at 4K it is
+/// what keeps a 16-thread machine under 60 fps. Handing the planes to the
+/// GPU instead moves the colour conversion into the shader SDL already runs
+/// for 4:2:0.
+///
+/// `AUROVAL_444=planar|bgra` forces either path, so both stay exercised
+/// while the planar one waits for an SDL that has the format.
+pub fn planar_444() -> bool {
+    match std::env::var("AUROVAL_444").as_deref() {
+        Ok("planar") => true,
+        Ok("bgra") => false,
+        _ => PLANAR_444.load(Ordering::Relaxed) == 1,
+    }
 }
 
 /// The video formats this client offers the host, best first. Without a
@@ -342,6 +387,9 @@ impl Decoder {
             let (f, layout) = match f.format() {
                 Pixel::YUV420P | Pixel::YUVJ420P => (f, Layout::I420),
                 Pixel::NV12 => (f, Layout::Nv12),
+                // Three full planes, straight to the GPU: no colour
+                // conversion on the CPU at all.
+                Pixel::YUV444P | Pixel::YUVJ444P if planar_444() => (f, Layout::I444),
                 Pixel::YUV444P | Pixel::YUVJ444P => {
                     if self.to_bgra.is_none() {
                         self.to_bgra = Some(ToBgra::new()?);
@@ -353,7 +401,9 @@ impl Decoder {
             };
             let plane = |i: usize| f.data(i)[..f.stride(i) * f.plane_height(i) as usize].to_vec();
             let (planes, strides) = match layout {
-                Layout::I420 => (
+                // Both are Y, U, V; I444's chroma planes are simply full
+                // size, which `plane_height` already accounts for.
+                Layout::I420 | Layout::I444 => (
                     [plane(0), plane(1), plane(2)],
                     [f.stride(0), f.stride(1), f.stride(2)],
                 ),
@@ -456,6 +506,70 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// Decodes the embedded 4:4:4 probe and returns the first picture.
+    fn decode_444() -> Option<Picture> {
+        let mut decoder = Decoder::new(Codec::Hevc444).ok()?;
+        let frame = VideoFrame {
+            pts_us: 0,
+            keyframe: true,
+            timing: Default::default(),
+            data: PROBE_HEVC444.to_vec(),
+        };
+        // The probe is a single keyframe and `Decoder` has no flush, so one
+        // packet sits in the reorder buffer. Sending it a few times, as a
+        // stream of keyframes, gets pictures out the same way a session
+        // does.
+        let mut out = Vec::new();
+        for i in 0..4 {
+            let frame = VideoFrame {
+                pts_us: i,
+                ..frame.clone()
+            };
+            decoder
+                .decode(&frame, Timing::default(), |p| out.push(p))
+                .unwrap();
+            if !out.is_empty() {
+                break;
+            }
+        }
+        out.into_iter().next()
+    }
+
+    /// 4:4:4 is the format this client exists for, and what it costs turns
+    /// entirely on who converts it. Where the renderer takes three planes
+    /// the decoder must hand them over whole, chroma at full size; where it
+    /// doesn't, BGRA is still the only thing such a renderer can show. Both
+    /// paths ship — every released SDL takes the second one — so both are
+    /// tested here rather than one being assumed.
+    #[test]
+    fn planar_444_is_handed_over_whole() {
+        set_planar_444(true);
+        let Some(planar) = decode_444() else {
+            panic!("the 4:4:4 probe decoded to nothing; the test proves nothing");
+        };
+        assert_eq!(planar.layout, Layout::I444);
+        let h = planar.height as usize;
+        for i in 1..3 {
+            // Full-size chroma is the whole point: a plane of the 4:2:0
+            // size would mean the picture was quietly subsampled.
+            assert_eq!(
+                planar.planes[i].len(),
+                planar.strides[i] * h,
+                "chroma plane {i} is not full height"
+            );
+            assert!(
+                planar.strides[i] >= planar.width as usize,
+                "chroma plane {i} is narrower than the picture"
+            );
+        }
+
+        set_planar_444(false);
+        let converted = decode_444().expect("the probe decoded once already");
+        assert_eq!(converted.layout, Layout::Bgra);
+        assert_eq!(converted.strides[0], converted.width as usize * 4);
+        assert!(converted.planes[1].is_empty(), "BGRA is one plane");
     }
 
     #[test]

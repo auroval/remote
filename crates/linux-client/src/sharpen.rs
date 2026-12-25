@@ -40,7 +40,12 @@ impl Sharpen {
         let (w, h) = (p.width as usize, p.height as usize);
         let stride = p.strides[0];
         let (bpp, channels): (usize, &[usize]) = match p.layout {
-            Layout::I420 | Layout::Nv12 => (1, &[0]),
+            // Plane 0 is luma in all three, one byte per pixel; sharpening
+            // it alone is what you want, and what 4:2:0 has always got.
+            // I444 only lands here instead of in the BGRA arm because the
+            // renderer took the planes, so this is the same picture either
+            // way — now sharpened on luma rather than on three channels.
+            Layout::I420 | Layout::Nv12 | Layout::I444 => (1, &[0]),
             Layout::Bgra => (4, &[0, 1, 2]),
         };
         let plane = &mut p.planes[0];
