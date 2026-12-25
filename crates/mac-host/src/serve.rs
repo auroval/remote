@@ -247,6 +247,9 @@ async fn client(
             let _ = notices.send(msg);
         })
     });
+    // serve always runs in a user's GUI session (it needs one to capture),
+    // so it's never the login window: account login doesn't apply here.
+    let login_notices = notices.clone();
     let file_notices = notices.clone();
     // The Mac's copies of files, out to the client on streams of their own.
     let (files_out, files_rx) = tokio::sync::mpsc::unbounded_channel();
@@ -298,6 +301,11 @@ async fn client(
         },
         move |width, height| {
             let _ = views.send((width, height));
+        },
+        move |_creds| {
+            let _ = login_notices.send(HostControl::LogIn(
+                auroval_proto::LoginResult::NotAtLoginWindow,
+            ));
         },
         // Switching the display mode needs the installed host's agent,
         // which restores it however the session ends.
