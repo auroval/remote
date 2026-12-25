@@ -23,9 +23,13 @@ macro_rules! warn {
 #[cfg(target_os = "linux")]
 mod audio;
 #[cfg(target_os = "linux")]
+mod copies;
+#[cfg(target_os = "linux")]
 mod decoder;
 #[cfg(target_os = "linux")]
 mod discover;
+#[cfg(target_os = "linux")]
+mod drops;
 #[cfg(target_os = "linux")]
 mod dump;
 #[cfg(target_os = "linux")]
@@ -45,12 +49,16 @@ mod overlay;
 #[cfg(target_os = "linux")]
 mod pointer;
 #[cfg(target_os = "linux")]
+mod received;
+#[cfg(target_os = "linux")]
 mod sharpen;
 #[cfg(target_os = "linux")]
 mod window;
 
 #[cfg(all(target_os = "linux", feature = "test-hooks"))]
 mod testhooks;
+#[cfg(target_os = "linux")]
+mod transfer;
 #[cfg(target_os = "linux")]
 mod trust;
 
@@ -569,6 +577,7 @@ fn run(
             last_heard: &link.last_heard,
             retry: link.retry.clone(),
             clipboard: link.clipboard,
+            files: link.files,
             pointer: link.pointer,
             view: link.view,
             display: window::DisplayChoice {

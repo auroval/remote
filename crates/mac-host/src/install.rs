@@ -175,6 +175,11 @@ struct Job<'a> {
     arg: &'a str,
     mach_service: Option<&'a str>,
     keep_alive: bool,
+    /// Whether this job may download a cloud file to read it. launchd jobs
+    /// get that off by default, and a read of an online-only file then
+    /// fails with EDEADLK instead of fetching it, so the jobs that send
+    /// copies (the agents) ask for it and the rest don't.
+    materialize: bool,
 }
 
 fn plist(job: &Job) -> String {
@@ -186,6 +191,11 @@ fn plist(job: &Job) -> String {
         .mach_service
         .map(|s| format!("  <key>MachServices</key><dict><key>{s}</key><true/></dict>\n"))
         .unwrap_or_default();
+    let materialize = if job.materialize {
+        "  <key>MaterializeDatalessFiles</key><true/>\n"
+    } else {
+        ""
+    };
     let keep_alive = if job.keep_alive {
         "<true/>"
     } else {
@@ -201,7 +211,7 @@ fn plist(job: &Job) -> String {
     <string>{arg}</string>
   </array>
   <key>AssociatedBundleIdentifiers</key><string>{id}</string>
-{limit}{service}  <key>RunAtLoad</key><true/>
+{limit}{service}{materialize}  <key>RunAtLoad</key><true/>
   <key>KeepAlive</key>{keep_alive}
   <key>ProcessType</key><string>Interactive</string>
   <key>StandardOutPath</key><string>{LOGS}/{log}</string>
@@ -455,6 +465,7 @@ fn setup_root(source: &str) -> Result<(), String> {
                 arg: "daemon",
                 mach_service: Some(SPEAKER_SERVICE),
                 keep_alive: true,
+                materialize: false,
             },
         ),
         (
@@ -466,6 +477,7 @@ fn setup_root(source: &str) -> Result<(), String> {
                 arg: "agent",
                 mach_service: None,
                 keep_alive: true,
+                materialize: true,
             },
         ),
         (
@@ -477,6 +489,7 @@ fn setup_root(source: &str) -> Result<(), String> {
                 arg: "agent",
                 mach_service: None,
                 keep_alive: true,
+                materialize: true,
             },
         ),
         (
@@ -489,6 +502,7 @@ fn setup_root(source: &str) -> Result<(), String> {
                 arg: "menu",
                 mach_service: None,
                 keep_alive: false,
+                materialize: false,
             },
         ),
     ];
@@ -730,6 +744,7 @@ mod tests {
             arg: "agent",
             mach_service: None,
             keep_alive: true,
+            materialize: true,
         });
         assert!(
             p.contains("<string>/Applications/Auroval.app/Contents/MacOS/auroval-agent</string>")
@@ -740,6 +755,7 @@ mod tests {
         assert!(p.contains("<key>LimitLoadToSessionType</key><string>Aqua</string>"));
         assert!(p.contains("<string>/Library/Logs/Auroval/agent.log</string>"));
         assert!(p.contains("<key>KeepAlive</key><true/>"));
+        assert!(p.contains("<key>MaterializeDatalessFiles</key><true/>"));
         assert!(!p.contains("MachServices"));
         let d = plist(&Job {
             label: "x.daemon",
@@ -748,10 +764,13 @@ mod tests {
             arg: "daemon",
             mach_service: Some("x.audio"),
             keep_alive: true,
+            materialize: false,
         });
         assert!(!d.contains("LimitLoadToSessionType"));
         assert!(d.contains("<string>daemon</string>"));
         assert!(d.contains("<key>MachServices</key><dict><key>x.audio</key><true/></dict>"));
+        // Only the agents read copies, so only they may fetch a cloud file.
+        assert!(!d.contains("MaterializeDatalessFiles"));
         let m = plist(&Job {
             label: "x.menu",
             session_type: Some("Aqua"),
@@ -759,6 +778,7 @@ mod tests {
             arg: "menu",
             mach_service: None,
             keep_alive: false,
+            materialize: false,
         });
         assert!(m.contains("<key>KeepAlive</key><false/>"));
     }

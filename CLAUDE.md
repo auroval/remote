@@ -11,7 +11,7 @@ The user shouldn't have to relay long stories between the two. Results go to Git
 
 ## Workflow (both machines)
 
-- `main` is protected: never commit to it. Branch, push, open a PR. CI must be green (`workspace (Linux)`, `workspace (macOS)`, `spike-m0 (macOS)`).
+- `main` is protected: never commit to it. Branch, push, open a PR. CI must be green (`workspace (Linux)`, `workspace (macOS)`).
 - PR body: what changed and why, then `Refers #N`. Never `Closes`/`Fixes`/`Resolves`, and no test plan in the PR body.
 - Test plans live on the **issue** as checkboxes. Close an issue by hand, only after a verification comment that covers every item (`[x]` verified, `[~]` partial, `[ ]` deferred, each with a one-line note).
 - Merging is the user's call.
@@ -42,7 +42,7 @@ The user's shell is **nushell** here too: give them commands in nushell syntax (
 
 4. **Report on the PR** with `gh pr comment <number>`: what was tested on the Mac, what worked, what didn't, and relevant host output (`serve` log lines, `doctor` output, errors). **Never include pairing codes or key files** — the repo is public. Mention which issue test-plan items the results cover, but leave ticking the boxes to the verification on the issue.
 
-**Getting output to GitHub without typing:** `scripts/report.nu <issue-or-PR> logs` posts the last lines of the host logs, `scripts/report.nu 3 m0` the newest M0 spike run, and `<command> | scripts/report.nu <n>` anything else. `--dry-run` shows the comment first. Point the user at this instead of asking them to copy or retype output.
+**Getting output to GitHub without typing:** `scripts/report.nu <issue-or-PR> logs` posts the last lines of the host logs, and `<command> | scripts/report.nu <n>` anything else. `--dry-run` shows the comment first. Point the user at this instead of asking them to copy or retype output.
 
 Other host commands: `scripts/mac.zsh record --seconds 10` (capture + encode to `/tmp/auroval.h264`, no network), `scripts/mac.zsh update [branch]`.
 

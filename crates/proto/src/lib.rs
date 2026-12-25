@@ -19,7 +19,7 @@
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
 /// Bumped on every incompatible change. Client and host must match exactly.
-pub const PROTOCOL_VERSION: u16 = 14;
+pub const PROTOCOL_VERSION: u16 = 16;
 
 /// ALPN protocol name for the QUIC/TLS handshake.
 pub const ALPN: &[u8] = b"auroval/1";
@@ -75,8 +75,12 @@ pub struct Hello {
 pub enum Intent {
     /// Start a session; the host answers with [`Welcome`] if this client is
     /// paired. With `clipboard`, both sides pass on text copied during the
-    /// session ([`ClientControl::Clipboard`], [`HostControl::Clipboard`]);
-    /// without it the host sends none. `codecs`: the video formats the
+    /// session ([`ClientControl::Clipboard`], [`HostControl::Clipboard`]),
+    /// and the client may send files it copied, each copy on a
+    /// unidirectional stream of its own after the input stream
+    /// ([`files`]); the host sends files the Mac copied the same way, on
+    /// unidirectional streams after the video stream. Without it the host
+    /// sends none and takes none. `codecs`: the video formats the
     /// client can decode, best first; the host takes the first it can send
     /// ([`Codec::pick`]) and names it in [`Welcome::codec`]. With `audio`
     /// the host sends the Mac's sound as [`AudioPacket`]s, where it can.
@@ -309,6 +313,17 @@ pub enum HostControl {
     /// The pointer is in the video again (e.g. the login window took over,
     /// where the shape can't be read): stop drawing it locally.
     CursorInVideo,
+    /// The client's latest copy of files is on the Mac's clipboard, or,
+    /// for a drop ([`files::FileDest::Drop`]), something there took it.
+    FilesTaken,
+    /// The Mac didn't take the client's latest copy of files, and why
+    /// (the screen is locked, the login window, a write failed). The client
+    /// stops sending it.
+    FilesRefused(String),
+    /// A copy of files on the Mac couldn't be sent to the client, and why
+    /// (macOS didn't let the host read it, too big, a read failed). Sent
+    /// instead of the copy's stream, or after it was reset.
+    FilesFailed(String),
     /// Answer to [`ClientControl::LogIn`].
     LogIn(LoginResult),
 }
@@ -513,6 +528,8 @@ pub fn decode<T: DeserializeOwned>(buf: &[u8]) -> Result<Option<(T, usize)>, Err
     };
     Ok(Some((decode_body(body)?, LEN_PREFIX + len)))
 }
+
+pub mod files;
 
 #[cfg(feature = "quic")]
 pub mod trust;
@@ -1085,6 +1102,9 @@ mod tests {
         roundtrip(HostControl::CursorShow(7));
         roundtrip(HostControl::CursorMoved { x: 0.25, y: 1.0 });
         roundtrip(HostControl::CursorInVideo);
+        roundtrip(HostControl::FilesTaken);
+        roundtrip(HostControl::FilesRefused("locked".into()));
+        roundtrip(HostControl::FilesFailed("unreadable".into()));
         roundtrip(ClientControl::LogIn(Credentials {
             account: "dummy".into(),
             password: "not-a-real-password ü".into(),
