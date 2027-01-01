@@ -219,7 +219,7 @@ pub struct LinkView<'a> {
     /// The Mac's sound, when asked for.
     pub audio: Option<Receiver<auroval_proto::AudioPacket>>,
     /// Our microphone, for the Mac, when asked for and taken.
-    pub mic: Option<UnboundedSender<auroval_proto::AudioPacket>>,
+    pub mic: Option<tokio::sync::mpsc::Sender<auroval_proto::AudioPacket>>,
     /// Log in at the login window (#72): the account and password out, the
     /// outcome in.
     pub login: (UnboundedSender<Credentials>, Receiver<LoginResult>),

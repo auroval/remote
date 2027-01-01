@@ -116,7 +116,7 @@ back=$(sed -n 's/^the Mac answers again after \([0-9.]*\) s, same connection$/\1
 [ -n "$back" ] || fail "the picture didn't come back on the same connection: $(tail -3 "$log/outage.log")"
 awk -v b="$back" 'BEGIN { exit !(b < 4.0) }' || fail "the picture took ${back} s to come back after a 3 s outage"
 grep -q "client asked for a keyframe" "$log/host-outage.log" || fail "no keyframe asked for after the outage"
-"$B/examples/fake_host" --port 4523 --pair-code 444555 --outage 2:15:both >"$log/host-long.log" 2>&1 &
+"$B/examples/fake_host" --port 4523 --pair-code 444555 --outage 2:15:both --mic >"$log/host-long.log" 2>&1 &
 long_host=$!
 sleep 1
 client m pair 127.0.0.1:4523 --code 444555 --name long >"$log/pair-long.log" 2>&1 || fail "pairing with the long-outage host failed"
@@ -125,6 +125,11 @@ kill $long_host 2>/dev/null || true; wait $long_host 2>/dev/null || true
 grep -q "connection lost: no answer from the Mac for 12 s" "$log/long.log" || fail "the client didn't give up on the dead connection: $(tail -3 "$log/long.log")"
 grep -q "^reconnected" "$log/long.log" || fail "the client didn't reconnect after the outage: $(tail -3 "$log/long.log")"
 [ "$(grep -c '  video: ' "$log/host-long.log")" -ge 2 ] || fail "no second session after the outage"
+# The microphone: on in both sessions, and what was said while disconnected
+# isn't sent afterwards (100 packets a second is live).
+most=$(awk '/^  video: /{s++} /^  mic: /{n[s]++; if ($2 > m) m = $2} END {print (n[1] && n[2]) ? m : "none"}' "$log/host-long.log")
+[ "$most" != none ] || fail "no microphone in one of the sessions: $(grep mic "$log/host-long.log")"
+[ "$most" -le 160 ] || fail "$most microphone packets in one second: old speech was sent after the outage"
 
 # Files from the Mac: a copy the host sends lands, whole, in the client's
 # cache folder (for the clipboard), and the folder is gone after the session.

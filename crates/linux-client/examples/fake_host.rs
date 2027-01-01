@@ -40,6 +40,10 @@
 //!
 //! When the client wants sound, it plays a beep: 440 Hz, a quarter second
 //! every second, as Opus from ffmpeg's libopus.
+//!
+//! `--mic` takes the client's microphone and says, for every second with
+//! packets in it, how many came and how old the oldest was compared with the
+//! newest: live speech is a second's worth at most, a backlog is more.
 
 #[cfg(target_os = "linux")]
 fn main() {
@@ -556,9 +560,12 @@ mod linux {
             width: w,
             height: h,
             codec,
-            mic: false,
+            mic: std::env::args().any(|a| a == "--mic"),
         };
         quic::send(&mut ctl_send, &welcome).await?;
+        if welcome.mic {
+            tokio::spawn(count_mic(conn.clone()));
+        }
         let mut video = conn.open_uni().await?;
         if let Some(path) = SEND_FILES.get().filter(|_| clipboard) {
             let conn = conn.clone();
@@ -781,6 +788,35 @@ mod linux {
             n += 1;
             let due = start + Duration::from_micros(n * 1_000_000 / u64::from(fps));
             tokio::time::sleep_until(due.into()).await;
+        }
+    }
+
+    /// Takes the client's microphone; see `--mic` at the top.
+    async fn count_mic(conn: quinn::Connection) {
+        let mut tick = tokio::time::interval(Duration::from_secs(1));
+        let (mut count, mut bytes, mut oldest, mut newest) = (0u32, 0usize, u64::MAX, 0u64);
+        loop {
+            tokio::select! {
+                got = conn.read_datagram() => {
+                    let Ok(got) = got else { return };
+                    if let Ok(p) = AudioPacket::from_datagram(&got) {
+                        count += 1;
+                        bytes += p.data.len();
+                        oldest = oldest.min(p.captured_us);
+                        newest = newest.max(p.captured_us);
+                    }
+                }
+                _ = tick.tick() => {
+                    if count > 0 {
+                        println!(
+                            "  mic: {count} packets, {} bytes each, over {} ms",
+                            bytes / count as usize,
+                            (newest - oldest) / 1000
+                        );
+                    }
+                    (count, bytes, oldest, newest) = (0, 0, u64::MAX, 0);
+                }
+            }
         }
     }
 

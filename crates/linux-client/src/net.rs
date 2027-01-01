@@ -101,7 +101,7 @@ pub struct Link {
     /// The Mac's sound, when asked for, in arrival order.
     pub audio: Option<mpsc::Receiver<AudioPacket>>,
     /// Our microphone, out to the Mac: when asked for and the host takes it.
-    pub mic: Option<UnboundedSender<AudioPacket>>,
+    pub mic: Option<tokio::sync::mpsc::Sender<AudioPacket>>,
     /// Log in at the login window (#72): send the Mac account and password,
     /// the host's outcome comes back. The password never touches disk or a
     /// log; it's wiped from memory after it's sent.
@@ -195,7 +195,7 @@ struct Requests {
     /// Fit or match, when the user switched.
     display: UnboundedReceiver<DisplayMode>,
     /// Microphone packets for the Mac.
-    mic: UnboundedReceiver<AudioPacket>,
+    mic: tokio::sync::mpsc::Receiver<AudioPacket>,
     /// Mac account and password to log in with at the login window.
     login: UnboundedReceiver<Credentials>,
 }
@@ -280,7 +280,7 @@ async fn link(
     let (clipboard_in_tx, clipboard_in) = mpsc::channel();
     let (pointer_tx, pointer) = mpsc::channel();
     let (audio_tx, audio) = mpsc::channel();
-    let (mic_tx, mic_rx) = unbounded_channel();
+    let (mic_tx, mic_rx) = tokio::sync::mpsc::channel(crate::mic::MAX_WAITING);
     let (login_tx, login_rx) = unbounded_channel();
     let (login_result_tx, login_result_rx) = mpsc::channel();
     let shared = Shared {
@@ -817,9 +817,10 @@ impl Live {
             ..
         } = self;
         // What piled up while disconnected is stale: old keys, old clicks,
-        // a login attempt from before the drop (dropping it wipes it).
+        // old speech, a login attempt from before the drop (dropping it wipes it).
         while requests.input.try_recv().is_ok() {}
         while requests.keyframes.try_recv().is_ok() {}
+        while requests.mic.try_recv().is_ok() {}
         while requests.login.try_recv().is_ok() {}
         shared.sync.reset();
         shared.last_heard.store(now_us(), Ordering::Relaxed);
