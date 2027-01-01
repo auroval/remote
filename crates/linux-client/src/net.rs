@@ -101,7 +101,7 @@ pub struct Link {
     /// The Mac's sound, when asked for, in arrival order.
     pub audio: Option<mpsc::Receiver<AudioPacket>>,
     /// Our microphone, out to the Mac: when asked for and the host takes it.
-    pub mic: Option<UnboundedSender<AudioPacket>>,
+    pub mic: Option<tokio::sync::mpsc::Sender<AudioPacket>>,
 }
 
 /// Ends a [`Link`] on purpose. The host tells "the client left" (lock the
@@ -189,7 +189,7 @@ struct Requests {
     /// Fit or match, when the user switched.
     display: UnboundedReceiver<DisplayMode>,
     /// Microphone packets for the Mac.
-    mic: UnboundedReceiver<AudioPacket>,
+    mic: tokio::sync::mpsc::Receiver<AudioPacket>,
 }
 
 /// Connects to a paired host; returns once it has said welcome. A first
@@ -272,7 +272,7 @@ async fn link(
     let (clipboard_in_tx, clipboard_in) = mpsc::channel();
     let (pointer_tx, pointer) = mpsc::channel();
     let (audio_tx, audio) = mpsc::channel();
-    let (mic_tx, mic_rx) = unbounded_channel();
+    let (mic_tx, mic_rx) = tokio::sync::mpsc::channel(crate::mic::MAX_WAITING);
     let shared = Shared {
         frames: frames_tx,
         sync: Arc::new(ClockSync::default()),
@@ -803,9 +803,11 @@ impl Live {
             input: mut input_stream,
             ..
         } = self;
-        // What piled up while disconnected is stale: old keys, old clicks.
+        // What piled up while disconnected is stale: old keys, old clicks,
+        // old speech.
         while requests.input.try_recv().is_ok() {}
         while requests.keyframes.try_recv().is_ok() {}
+        while requests.mic.try_recv().is_ok() {}
         shared.sync.reset();
         shared.last_heard.store(now_us(), Ordering::Relaxed);
 

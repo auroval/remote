@@ -15,12 +15,18 @@ use auroval_proto::{AUDIO_FRAMES, AUDIO_RATE, AudioPacket, MIC_CHANNELS};
 use ffmpeg_next as ffmpeg;
 use sdl3::audio::{AudioFormat, AudioSpec, AudioStreamOwner};
 use sdl3::sys::audio as sys;
-use tokio::sync::mpsc::UnboundedSender;
+use tokio::sync::mpsc::Sender;
+use tokio::sync::mpsc::error::TrySendError;
 
 use crate::latency::now_us;
 
 /// Speech, not music: plenty for a voice in mono.
 const BITRATE: usize = 48_000;
+
+/// Packets that may wait for the network thread: half a second. It takes
+/// them at once while connected and not at all while disconnected, which
+/// can last for days.
+pub const MAX_WAITING: usize = 50;
 
 /// libopus, set up for 10 ms packets of mono speech.
 pub struct OpusEncoder {
@@ -100,7 +106,7 @@ pub struct Recorder {
 }
 
 impl Recorder {
-    pub fn start(sdl: &sdl3::Sdl, out: UnboundedSender<AudioPacket>) -> anyhow::Result<Self> {
+    pub fn start(sdl: &sdl3::Sdl, out: Sender<AudioPacket>) -> anyhow::Result<Self> {
         let audio = sdl.audio().map_err(|e| anyhow!("SDL audio: {e}"))?;
         let spec = AudioSpec {
             freq: Some(AUDIO_RATE as i32),
@@ -148,12 +154,18 @@ impl Drop for Recorder {
     }
 }
 
+/// Passes `packet` on, or drops it when nobody is taking them: speech that
+/// can't go now is no use later. False once the link is gone for good.
+fn hand_over(out: &Sender<AudioPacket>, packet: AudioPacket) -> bool {
+    !matches!(out.try_send(packet), Err(TrySendError::Closed(_)))
+}
+
 /// The recording thread: takes what SDL recorded every few ms, encodes it
 /// in packets of 10 ms and hands them to the network thread.
 fn record(
     stream: *mut sys::SDL_AudioStream,
     encoder: &mut OpusEncoder,
-    out: &UnboundedSender<AudioPacket>,
+    out: &Sender<AudioPacket>,
     stop: &AtomicBool,
     sent: &AtomicU64,
 ) -> anyhow::Result<()> {
@@ -189,7 +201,7 @@ fn record(
                     data: data.to_vec(),
                 };
                 seq = seq.wrapping_add(1);
-                closed |= out.send(packet).is_err();
+                closed |= !hand_over(out, packet);
                 sent.fetch_add(1, Ordering::Relaxed);
             })?;
             if closed {
@@ -203,6 +215,29 @@ fn record(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// While disconnected nobody takes the packets, and recording goes on.
+    #[test]
+    fn keeps_half_a_second_when_nobody_listens() {
+        let (out, mut taken) = tokio::sync::mpsc::channel(MAX_WAITING);
+        for seq in 0..10_000 {
+            let packet = AudioPacket {
+                seq,
+                captured_us: 0,
+                data: vec![0; 33],
+            };
+            assert!(hand_over(&out, packet), "a full queue isn't the end");
+        }
+        assert_eq!(taken.len(), MAX_WAITING);
+        taken.close();
+        while taken.try_recv().is_ok() {}
+        let packet = AudioPacket {
+            seq: 0,
+            captured_us: 0,
+            data: Vec::new(),
+        };
+        assert!(!hand_over(&out, packet), "the link is gone");
+    }
 
     /// A mono tone through our encoder comes out as Opus packets of 10 ms
     /// that our own player's decoder (stereo) can read.
